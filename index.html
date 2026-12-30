@@ -1,0 +1,1710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Tiny Surf: Miniature World Skate & Hover</title>
+    <!-- Tailwind CSS for crisp, responsive floating UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 for 3D WebGL rendering -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a;
+        }
+        #game-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+        }
+        .glass {
+            background: rgba(15, 23, 42, 0.52);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+        }
+        .glass-btn {
+            background: rgba(255, 255, 255, 0.14);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            transition: all 0.18s ease;
+        }
+        .glass-btn:hover {
+            background: rgba(255, 255, 255, 0.26);
+            transform: translateY(-1px);
+        }
+        .glass-btn:active {
+            transform: scale(0.95);
+        }
+        .touch-btn {
+            background: rgba(255, 255, 255, 0.16);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            border: 1.5px solid rgba(255, 255, 255, 0.3);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+            transition: background 0.1s, transform 0.1s;
+        }
+        .touch-btn:active, .touch-btn.active {
+            background: rgba(244, 114, 182, 0.5);
+            border-color: rgba(255, 255, 255, 0.8);
+            transform: scale(0.93);
+        }
+        .badge-pulse {
+            animation: pulseGlow 2.4s infinite ease-in-out;
+        }
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(251, 113, 133, 0.45); }
+            50% { box-shadow: 0 0 18px 4px rgba(251, 113, 133, 0.2); }
+        }
+    </style>
+</head>
+<body class="relative w-full h-full overflow-hidden text-white">
+
+    <!-- WebGL Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- HUD Layer (Active during gameplay) -->
+    <div id="hud" class="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5 opacity-0 transition-opacity duration-300">
+        <!-- Top Bar -->
+        <div class="flex flex-wrap items-start justify-between gap-2 w-full">
+            <!-- Score / Distance / Speed -->
+            <div class="glass rounded-2xl px-4 py-2.5 flex items-center gap-4 sm:gap-6 pointer-events-auto">
+                <div>
+                    <div class="text-[10px] uppercase tracking-wider text-white/65 font-semibold">Score</div>
+                    <div id="hud-score" class="text-xl sm:text-2xl font-black leading-none text-amber-300">0</div>
+                </div>
+                <div class="h-7 w-px bg-white/15"></div>
+                <div>
+                    <div class="text-[10px] uppercase tracking-wider text-white/65 font-semibold">Gems</div>
+                    <div class="text-lg sm:text-xl font-bold leading-none text-pink-300" id="hud-gems">0</div>
+                </div>
+                <div class="hidden sm:block h-7 w-px bg-white/15"></div>
+                <div class="hidden sm:block">
+                    <div class="text-[10px] uppercase tracking-wider text-white/65 font-semibold">Speed</div>
+                    <div class="text-lg sm:text-xl font-bold leading-none"><span id="hud-speed">0</span><span class="text-xs font-normal text-white/70 ml-0.5">km/h</span></div>
+                </div>
+            </div>
+
+            <!-- Level Progress Bar (4-5 Min Campaign Timer + 1-Min Checkpoints) -->
+            <div class="glass rounded-2xl px-3.5 py-2 flex flex-col justify-center min-w-[190px] sm:min-w-[260px] pointer-events-auto">
+                <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-1">
+                    <span id="hud-level-name" class="text-emerald-300 truncate max-w-[120px]">L1: Boardwalk</span>
+                    <span class="text-white/85"><span id="hud-time">00:00</span> / <span id="hud-target-time">04:00</span></span>
+                </div>
+                <div class="relative w-full h-2.5 bg-white/15 rounded-full overflow-hidden">
+                    <div id="hud-progress-bar" class="h-full bg-gradient-to-r from-emerald-400 via-pink-400 to-amber-300 rounded-full transition-all duration-150" style="width: 0%"></div>
+                    <!-- 1-minute checkpoint ticks injected dynamically -->
+                    <div id="hud-checkpoints" class="absolute inset-0 pointer-events-none"></div>
+                </div>
+            </div>
+
+            <!-- Action Controls: Camera, Biome/Surface, Audio, Pause -->
+            <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+                <button id="btn-biome" class="glass-btn rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Switch Environment & Surface (E)">
+                    <span id="biome-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                    <span id="hud-biome">Boardwalk</span>
+                    <span class="hidden md:inline text-[10px] bg-white/15 px-1.5 py-0.5 rounded ml-0.5">E</span>
+                </button>
+                <button id="btn-camera" class="glass-btn rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Switch Camera View (V)">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+                    </svg>
+                    <span id="hud-camera">Chase</span>
+                    <span class="hidden md:inline text-[10px] bg-white/15 px-1.5 py-0.5 rounded ml-0.5">V</span>
+                </button>
+                <button id="btn-mute" class="glass-btn rounded-xl p-2" title="Toggle Sound">
+                    <svg id="icon-sound-on" class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/>
+                    </svg>
+                    <svg id="icon-sound-off" class="w-4 h-4 sm:w-5 sm:h-5 hidden text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/>
+                    </svg>
+                </button>
+                <button id="btn-pause" class="glass-btn rounded-xl p-2" title="Pause (P)">
+                    <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- Center Status Toast (Glider / Biome transition) -->
+        <div class="flex flex-col items-center gap-2 pointer-events-none">
+            <div id="status-toast" class="glass rounded-full px-5 py-1.5 text-xs sm:text-sm font-bold tracking-wide uppercase opacity-0 transition-opacity duration-300 text-pink-200 border-pink-400/40">
+                GLIDE MODE!
+            </div>
+        </div>
+
+        <!-- Bottom Bar: Surface Badge + Touch Controls -->
+        <div class="flex items-end justify-between w-full gap-3">
+            <!-- Left & Right Touch Buttons -->
+            <div class="flex items-center gap-2.5 pointer-events-auto">
+                <button id="touch-left" class="touch-btn w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center" aria-label="Steer Left">
+                    <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
+                    </svg>
+                </button>
+                <button id="touch-right" class="touch-btn w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center" aria-label="Steer Right">
+                    <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Surface Physics Pill -->
+            <div class="hidden sm:flex glass rounded-full px-4 py-1.5 items-center gap-3 text-xs font-medium text-white/85">
+                <span>Surface: <strong id="hud-surface" class="text-white">Wet Wood</strong></span>
+                <span class="w-1 h-1 rounded-full bg-white/40"></span>
+                <span id="hud-physics" class="text-emerald-300">Balanced Grip</span>
+            </div>
+
+            <!-- Jump Touch Button -->
+            <div class="pointer-events-auto">
+                <button id="touch-jump" class="touch-btn px-5 h-14 sm:h-16 rounded-2xl flex items-center justify-center gap-1.5 font-bold text-sm tracking-wider uppercase" aria-label="Jump">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/>
+                    </svg>
+                    <span>Jump</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Start Screen Overlay (live cruising 3D background visible) -->
+    <div id="start-screen" class="fixed inset-0 z-20 flex flex-col items-center justify-between p-6 bg-gradient-to-b from-slate-950/35 via-transparent to-slate-950/70 transition-opacity duration-500">
+        <div class="w-full max-w-4xl flex justify-between items-center">
+            <div class="glass rounded-full px-4 py-1.5 text-xs font-semibold tracking-wider uppercase text-emerald-300 flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                Browser & Mobile Ready
+            </div>
+            <div class="flex gap-2">
+                <button id="start-btn-camera" class="glass-btn rounded-xl px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5">
+                    <span>View:</span> <strong id="start-camera-label" class="text-pink-300">Chase</strong>
+                </button>
+                <button id="start-btn-biome" class="glass-btn rounded-xl px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5">
+                    <span>World:</span> <strong id="start-biome-label" class="text-emerald-300">Boardwalk</strong>
+                </button>
+            </div>
+        </div>
+
+        <div class="text-center max-w-xl my-auto">
+            <h1 class="text-4xl sm:text-6xl font-black tracking-tight text-white drop-shadow-2xl">
+                TINY <span class="text-transparent bg-clip-text bg-gradient-to-r from-rose-400 via-pink-400 to-amber-300">SURF</span>
+            </h1>
+            <p class="mt-2 sm:mt-3 text-sm sm:text-base text-white/85 font-medium drop-shadow">
+                Miniature-world skateboarding &amp; hover-surfing across 4 long-form levels (4–5 min each) with realistic surfaces, achievements, and hang-glider boosts.
+            </p>
+            <div class="mt-7 flex flex-col sm:flex-row items-center justify-center gap-3">
+                <button id="btn-play" class="badge-pulse w-full sm:w-auto px-9 py-4 rounded-2xl bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-400 hover:to-pink-400 text-white font-black text-lg tracking-wider uppercase shadow-2xl transition transform hover:scale-105 active:scale-95">
+                    PLAY NOW
+                </button>
+                <button id="btn-open-levels" class="w-full sm:w-auto px-6 py-4 rounded-2xl glass-btn font-bold text-sm uppercase tracking-wider">
+                    Levels
+                </button>
+                <button id="btn-open-achievements" class="w-full sm:w-auto px-6 py-4 rounded-2xl glass-btn font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-1.5">
+                    <span>Badges</span>
+                    <span id="badge-count-pill" class="px-1.5 py-0.5 text-[10px] rounded-full bg-amber-400/25 text-amber-300">0/8</span>
+                </button>
+            </div>
+            <div class="mt-6 flex flex-wrap justify-center gap-2 text-[11px] sm:text-xs text-white/75">
+                <span class="glass rounded-lg px-2.5 py-1"><strong>A/D</strong> or <strong>←/→</strong> Steer</span>
+                <span class="glass rounded-lg px-2.5 py-1"><strong>Space</strong> / <strong>↑</strong> Jump</span>
+                <span class="glass rounded-lg px-2.5 py-1"><strong>V</strong> Camera View</span>
+                <span class="glass rounded-lg px-2.5 py-1"><strong>E</strong> Switch World</span>
+            </div>
+        </div>
+
+        <div class="flex flex-col items-center gap-2 w-full">
+            <div class="text-xs text-white/60 text-center">
+                High Score: <strong id="start-highscore" class="text-amber-300">0</strong> &nbsp;•&nbsp; Total Gems: <strong id="start-total-gems" class="text-pink-300">0</strong>
+            </div>
+            <!-- Non-intrusive menu-only banner slot (automatically hidden during gameplay) -->
+            <div id="menu-ad-banner" class="w-full max-w-md glass rounded-xl px-4 py-2 flex items-center justify-between text-[11px] text-white/60 border-white/10">
+                <span class="uppercase tracking-wider font-bold text-[9px] px-1.5 py-0.5 rounded bg-white/10">Ad Slot</span>
+                <span>Google AdSense Banner (Menu Only — Zero Mid-Game Ads)</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Level Select Modal -->
+    <div id="levels-screen" class="fixed inset-0 z-30 hidden items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
+        <div class="glass rounded-3xl p-6 sm:p-8 max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-5">
+                <div>
+                    <h2 class="text-2xl sm:text-3xl font-black">Campaign Levels</h2>
+                    <p class="text-xs sm:text-sm text-white/70">4–5 minute endurance runs with checkpoints &amp; star ratings.</p>
+                </div>
+                <button id="btn-close-levels" class="glass-btn rounded-xl p-2 text-white/80 hover:text-white">✕</button>
+            </div>
+            <div id="levels-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3.5"></div>
+        </div>
+    </div>
+
+    <!-- Achievements Modal -->
+    <div id="achievements-screen" class="fixed inset-0 z-30 hidden items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
+        <div class="glass rounded-3xl p-6 sm:p-8 max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-5">
+                <div>
+                    <h2 class="text-2xl sm:text-3xl font-black">Achievements</h2>
+                    <p class="text-xs sm:text-sm text-white/70">Complete challenges to earn badges and stay sharp.</p>
+                </div>
+                <button id="btn-close-achievements" class="glass-btn rounded-xl p-2 text-white/80 hover:text-white">✕</button>
+            </div>
+            <div id="achievements-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+        </div>
+    </div>
+
+    <!-- Simulated Ad Demo Modal (For Rewarded Ads & Ad-Fatigue Testing) -->
+    <div id="ad-demo-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
+        <div class="glass rounded-3xl p-7 max-w-sm w-full text-center border-amber-400/40">
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/20 text-amber-300 text-[10px] font-bold uppercase tracking-wider mb-3">
+                Rewarded Ad Demo
+            </div>
+            <h3 id="ad-demo-title" class="text-xl font-black mb-1">Sponsor Message</h3>
+            <p class="text-xs text-white/70 mb-4">Replace this hook in <code>AdManager</code> with your live Google AdSense / AdMob rewarded video tag.</p>
+            <div class="w-full h-2 bg-white/15 rounded-full overflow-hidden mb-3">
+                <div id="ad-demo-progress" class="h-full bg-amber-400 transition-all duration-100" style="width: 0%"></div>
+            </div>
+            <div class="text-xs font-semibold text-white/80">Reward ready in <span id="ad-demo-countdown">3</span>s...</div>
+        </div>
+    </div>
+
+    <!-- Pause Overlay -->
+    <div id="pause-screen" class="fixed inset-0 z-30 hidden items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+        <div class="glass rounded-3xl p-8 max-w-sm w-full text-center">
+            <h2 class="text-3xl font-black mb-2">Paused</h2>
+            <p class="text-sm text-white/70 mb-6">Take a breather, tiny rider.</p>
+            <div class="flex flex-col gap-3">
+                <button id="btn-resume" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 font-bold tracking-wide uppercase hover:opacity-95 transition">Resume</button>
+                <button id="btn-restart-pause" class="w-full py-3 rounded-2xl glass-btn font-semibold">Restart Run</button>
+                <button id="btn-menu-pause" class="w-full py-3 rounded-2xl glass-btn font-semibold text-white/80">Main Menu</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Level Complete Overlay -->
+    <div id="complete-screen" class="fixed inset-0 z-30 hidden items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
+        <div class="glass rounded-3xl p-7 sm:p-9 max-w-sm w-full text-center border-emerald-400/40">
+            <div id="lc-stars" class="text-3xl mb-2 tracking-widest text-amber-300">★★★</div>
+            <h2 class="text-3xl font-black text-white">Level Complete!</h2>
+            <p id="lc-subtitle" class="text-sm text-emerald-300 mt-1 mb-5">Next level unlocked!</p>
+
+            <div class="grid grid-cols-3 gap-2 mb-5">
+                <div class="bg-white/10 rounded-xl p-2.5">
+                    <div class="text-[10px] uppercase text-white/60 font-semibold">Score</div>
+                    <div id="lc-score" class="text-lg font-black text-amber-300">0</div>
+                </div>
+                <div class="bg-white/10 rounded-xl p-2.5">
+                    <div class="text-[10px] uppercase text-white/60 font-semibold">Gems</div>
+                    <div id="lc-gems" class="text-lg font-black text-pink-300">0</div>
+                </div>
+                <div class="bg-white/10 rounded-xl p-2.5">
+                    <div class="text-[10px] uppercase text-white/60 font-semibold">Time</div>
+                    <div id="lc-time" class="text-lg font-black">04:00</div>
+                </div>
+            </div>
+
+            <button id="btn-double-gems" class="w-full mb-3 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 font-bold text-sm tracking-wide uppercase shadow-lg hover:opacity-95 transition">
+                Watch Short Ad • 2× Gems Bonus
+            </button>
+            <div class="flex gap-2">
+                <button id="btn-next-level" class="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 font-black text-sm tracking-wider uppercase shadow-xl">
+                    Next Level
+                </button>
+                <button id="btn-lc-menu" class="px-5 py-3.5 rounded-2xl glass-btn font-bold text-sm">Menu</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="gameover-screen" class="fixed inset-0 z-30 hidden items-center justify-center bg-slate-950/70 backdrop-blur-md p-4">
+        <div class="glass rounded-3xl p-7 sm:p-9 max-w-sm w-full text-center border-rose-400/30">
+            <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-rose-500/20 text-rose-400 mb-3">
+                <svg class="w-9 h-9" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z"/>
+                </svg>
+            </div>
+            <h2 class="text-3xl font-black text-white">Wipeout!</h2>
+            <p id="gameover-reason" class="text-sm text-white/70 mt-1 mb-5">You clipped an obstacle in the miniature world.</p>
+
+            <div class="grid grid-cols-3 gap-2 mb-5">
+                <div class="bg-white/10 rounded-xl p-2.5">
+                    <div class="text-[10px] uppercase text-white/60 font-semibold">Score</div>
+                    <div id="go-score" class="text-lg font-black text-amber-300">0</div>
+                </div>
+                <div class="bg-white/10 rounded-xl p-2.5">
+                    <div class="text-[10px] uppercase text-white/60 font-semibold">Time</div>
+                    <div id="go-time" class="text-lg font-black">00:00</div>
+                </div>
+                <div class="bg-white/10 rounded-xl p-2.5">
+                    <div class="text-[10px] uppercase text-white/60 font-semibold">Best</div>
+                    <div id="go-best" class="text-lg font-black text-emerald-300">0</div>
+                </div>
+            </div>
+
+            <!-- Opt-in Revive Rewarded Ad (1x per level) -->
+            <button id="btn-revive-ad" class="w-full mb-3 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 font-bold text-sm tracking-wide uppercase shadow-lg hover:opacity-95 transition">
+                Watch Short Ad to Revive &amp; Continue
+            </button>
+
+            <div class="flex gap-2">
+                <button id="btn-play-again" class="flex-1 py-4 rounded-2xl bg-gradient-to-r from-rose-500 to-pink-500 font-black text-sm tracking-wider uppercase shadow-xl hover:from-rose-400 hover:to-pink-400 transition transform active:scale-95">
+                    Ride Again
+                </button>
+                <button id="btn-go-menu" class="px-5 py-4 rounded-2xl glass-btn font-bold text-sm">Menu</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /* =====================================================================
+         * 1. BIOME, CAMPAIGN LEVELS (4-5 MIN EACH) & ACHIEVEMENTS CONFIG
+         * ===================================================================== */
+        const BIOMES = [
+            {
+                id: 'boardwalk',
+                name: 'Boardwalk',
+                fullTitle: 'Garden Boardwalk & Tunnel',
+                targetSeconds: 240, // 4:00 min
+                targetDistance: 4800,
+                starGems: [15, 35, 60],
+                surfaceName: 'Wet Wood',
+                physicsLabel: 'Balanced Grip',
+                dotColor: '#a3e635',
+                skyColor: 0xcfe0d6,
+                fogColor: 0xc8dad0,
+                fogDensity: 0.014,
+                sunColor: 0xfff8eb,
+                sunIntensity: 1.15,
+                hemiSky: 0xdff2e8,
+                hemiGround: 0x3b3024,
+                speedMult: 1.0,
+                grip: 9.5,
+                particleColor: 0xe2e8f0,
+                particleStyle: 'wood',
+                groundRoughness: 0.35,
+                groundMetalness: 0.12
+            },
+            {
+                id: 'strawberry',
+                name: 'Strawberry Stream',
+                fullTitle: 'Strawberry Stream',
+                targetSeconds: 255, // 4:15 min
+                targetDistance: 5400,
+                starGems: [20, 40, 65],
+                surfaceName: 'Water Stream',
+                physicsLabel: 'High Speed • Slick',
+                dotColor: '#fb7185',
+                skyColor: 0xd4ebe0,
+                fogColor: 0xcbe5d8,
+                fogDensity: 0.013,
+                sunColor: 0xffffff,
+                sunIntensity: 1.25,
+                hemiSky: 0xe8faf0,
+                hemiGround: 0x265c3b,
+                speedMult: 1.18,
+                grip: 6.2,
+                particleColor: 0xdbf4ff,
+                particleStyle: 'water',
+                groundRoughness: 0.12,
+                groundMetalness: 0.35
+            },
+            {
+                id: 'jungle',
+                name: 'Jungle Canyon',
+                fullTitle: 'Jungle River Canyon',
+                targetSeconds: 270, // 4:30 min
+                targetDistance: 5800,
+                starGems: [20, 45, 75],
+                surfaceName: 'Tropical River',
+                physicsLabel: 'Heavy • Flowing',
+                dotColor: '#22c55e',
+                skyColor: 0xd9e8d2,
+                fogColor: 0xb8ccb2,
+                fogDensity: 0.012,
+                sunColor: 0xffe4b5,
+                sunIntensity: 1.4,
+                hemiSky: 0xf4f9e8,
+                hemiGround: 0x3d2e1e,
+                speedMult: 1.1,
+                grip: 7.4,
+                particleColor: 0xe6f7ed,
+                particleStyle: 'water',
+                groundRoughness: 0.18,
+                groundMetalness: 0.28
+            },
+            {
+                id: 'asphalt',
+                name: 'Skate Park',
+                fullTitle: 'Asphalt Skate Park',
+                targetSeconds: 300, // 5:00 min
+                targetDistance: 6400,
+                starGems: [25, 50, 85],
+                surfaceName: 'Weathered Asphalt',
+                physicsLabel: 'Max Grip • Crisp',
+                dotColor: '#94a3b8',
+                skyColor: 0xb8d4ee,
+                fogColor: 0xc8ddf0,
+                fogDensity: 0.0085,
+                sunColor: 0xfff5e4,
+                sunIntensity: 1.5,
+                hemiSky: 0xeef6ff,
+                hemiGround: 0x475569,
+                speedMult: 1.05,
+                grip: 13.5,
+                particleColor: 0xfef08a,
+                particleStyle: 'concrete',
+                groundRoughness: 0.85,
+                groundMetalness: 0.05
+            }
+        ];
+
+        const ACHIEVEMENTS = [
+            { id: 'first_ride', title: 'First Ride', desc: 'Complete 30 seconds on any level', icon: '🛹' },
+            { id: 'gem_hunter', title: 'Gem Hunter', desc: 'Collect 50 gems in a single run', icon: '💎' },
+            { id: 'sky_glider', title: 'Sky Glider', desc: 'Deploy the hang-glider wing 5 times', icon: '🪂' },
+            { id: 'surface_master', title: 'Surface Master', desc: 'Ride on all 4 surfaces/levels', icon: '🌍' },
+            { id: 'flawless_flow', title: 'Flawless Flow', desc: 'Survive 60 seconds without hitting an obstacle', icon: '🔥' },
+            { id: 'top_down_pro', title: 'Top-Down Pro', desc: 'Ride 60 seconds in Top-Down view', icon: '🦅' },
+            { id: 'first_person_thrill', title: 'First-Person Thrill', desc: 'Play in Eye-Level view', icon: '👀' },
+            { id: 'champion_surfer', title: 'Champion Surfer', desc: 'Complete all 4 campaign levels', icon: '🏆' }
+        ];
+
+        /* =====================================================================
+         * 1B. PERSISTENT SAVE STORE (localStorage)
+         * ===================================================================== */
+        const SAVE_KEY = 'tiny_surf_save_v2';
+        let saveData = loadSaveData();
+
+        function loadSaveData() {
+            const fallback = {
+                highScore: Number(localStorage.getItem('tiny_surf_best') || 0),
+                totalGems: 0,
+                unlockedLevels: 1,
+                levelStats: BIOMES.map(() => ({ bestTime: 0, stars: 0, completed: false, pct: 0 })),
+                achievements: {},
+                visitedBiomes: {},
+                totalGlides: 0
+            };
+            try {
+                const raw = localStorage.getItem(SAVE_KEY);
+                if (!raw) return fallback;
+                const parsed = JSON.parse(raw);
+                return { ...fallback, ...parsed };
+            } catch (e) {
+                return fallback;
+            }
+        }
+        function persistSave() {
+            try { localStorage.setItem(SAVE_KEY, JSON.stringify(saveData)); } catch (e) {}
+            updateMetaUI();
+        }
+
+        function formatTime(sec) {
+            const s = Math.max(0, Math.floor(sec));
+            const m = Math.floor(s / 60);
+            const r = s % 60;
+            return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+        }
+
+        /* =====================================================================
+         * 1C. PLAYER-FIRST AdManager (Retention-Focused Monetization)
+         *     Frequency cap: Max 1 interstitial per 2 runs AND >= 4 min apart.
+         *     Zero forced mid-level ads. Opt-in Rewarded Ads for Revive & 2x Gems.
+         * ===================================================================== */
+        const AdManager = {
+            lastInterstitialTime: 0,
+            runsSinceLastAd: 0,
+            cooldownMs: 4 * 60 * 1000, // 4 minutes strict cooldown
+            minRunsBetweenAds: 2,
+            canShowInterstitial() {
+                const elapsed = Date.now() - this.lastInterstitialTime;
+                return this.runsSinceLastAd >= this.minRunsBetweenAds && elapsed >= this.cooldownMs;
+            },
+            recordRunComplete() {
+                this.runsSinceLastAd++;
+            },
+            maybeShowInterstitial(reason) {
+                // Hook for live Google AdSense H5 Games Ad Placement / AdMob Interstitial
+                if (!this.canShowInterstitial()) return false;
+                this.lastInterstitialTime = Date.now();
+                this.runsSinceLastAd = 0;
+                console.log(`[AdManager] Natural break interstitial eligible (${reason}).`);
+                return true;
+            },
+            showRewardedAd(title, onReward) {
+                // Simulated 3-second rewarded video flow for testing before live AdSense/AdMob keys
+                const modal = document.getElementById('ad-demo-modal');
+                const bar = document.getElementById('ad-demo-progress');
+                const cd = document.getElementById('ad-demo-countdown');
+                document.getElementById('ad-demo-title').textContent = title;
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+                let pct = 0;
+                const timer = setInterval(() => {
+                    pct += 5;
+                    bar.style.width = `${Math.min(100, pct)}%`;
+                    cd.textContent = Math.max(0, Math.ceil((100 - pct) / 33));
+                    if (pct >= 100) {
+                        clearInterval(timer);
+                        modal.classList.add('hidden');
+                        modal.classList.remove('flex');
+                        bar.style.width = '0%';
+                        this.lastInterstitialTime = Date.now(); // Reset cooldown so player isn't hit with another ad right after
+                        if (typeof onReward === 'function') onReward();
+                    }
+                }, 150);
+            }
+        };
+
+        const CAMERA_MODES = ['Chase', 'Eye-Level', 'Top-Down'];
+
+        /* =====================================================================
+         * 2. PROCEDURAL PBR-LIKE CANVAS TEXTURE GENERATOR
+         *    Generates rich diffuse textures dynamically with zero external images.
+         * ===================================================================== */
+        function createSurfaceTexture(type) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            if (type === 'boardwalk') {
+                // Dark wet wooden planks with subtle grain & puddle sheen
+                ctx.fillStyle = '#3b2e23';
+                ctx.fillRect(0, 0, 512, 512);
+                const plankCount = 8;
+                const plankH = 512 / plankCount;
+                for (let i = 0; i < plankCount; i++) {
+                    const shade = 48 + Math.floor(Math.random() * 24);
+                    ctx.fillStyle = `rgb(${shade + 12}, ${shade}, ${shade - 10})`;
+                    ctx.fillRect(0, i * plankH + 3, 512, plankH - 6);
+                    // Wood grain lines
+                    ctx.strokeStyle = 'rgba(25, 18, 12, 0.35)';
+                    ctx.lineWidth = 1.5;
+                    for (let g = 0; g < 18; g++) {
+                        ctx.beginPath();
+                        const gy = i * plankH + 5 + Math.random() * (plankH - 10);
+                        ctx.moveTo(0, gy);
+                        ctx.bezierCurveTo(170, gy + (Math.random() - 0.5) * 6, 340, gy + (Math.random() - 0.5) * 6, 512, gy);
+                        ctx.stroke();
+                    }
+                    // Plank nails
+                    ctx.fillStyle = '#1f1914';
+                    ctx.beginPath();
+                    ctx.arc(28, i * plankH + plankH / 2, 4, 0, Math.PI * 2);
+                    ctx.arc(484, i * plankH + plankH / 2, 4, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                // Wet sheen streaks
+                const grad = ctx.createLinearGradient(0, 0, 512, 0);
+                grad.addColorStop(0, 'rgba(255,255,255,0)');
+                grad.addColorStop(0.5, 'rgba(200,235,225,0.12)');
+                grad.addColorStop(1, 'rgba(255,255,255,0)');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 512, 512);
+            } else if (type === 'strawberry') {
+                // Lush translucent green garden stream with ripples
+                const grad = ctx.createLinearGradient(0, 0, 512, 0);
+                grad.addColorStop(0, '#1e4d38');
+                grad.addColorStop(0.5, '#3b7d5e');
+                grad.addColorStop(1, '#1e4d38');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 512, 512);
+                for (let i = 0; i < 65; i++) {
+                    const x = Math.random() * 512;
+                    const y = Math.random() * 512;
+                    const w = 12 + Math.random() * 44;
+                    const h = 40 + Math.random() * 110;
+                    ctx.fillStyle = `rgba(215, 255, 240, ${0.05 + Math.random() * 0.14})`;
+                    ctx.beginPath();
+                    ctx.ellipse(x, y, w * 0.3, h * 0.5, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            } else if (type === 'jungle') {
+                // Deep sunlit tropical river
+                const grad = ctx.createLinearGradient(0, 0, 512, 0);
+                grad.addColorStop(0, '#2a3d30');
+                grad.addColorStop(0.5, '#4c6654');
+                grad.addColorStop(1, '#2a3d30');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 512, 512);
+                for (let i = 0; i < 55; i++) {
+                    ctx.strokeStyle = `rgba(235, 245, 220, ${0.06 + Math.random() * 0.12})`;
+                    ctx.lineWidth = 2 + Math.random() * 4;
+                    const x = Math.random() * 512;
+                    const y = Math.random() * 512;
+                    ctx.beginPath();
+                    ctx.moveTo(x, y);
+                    ctx.lineTo(x + (Math.random() - 0.5) * 18, y + 60 + Math.random() * 80);
+                    ctx.stroke();
+                }
+            } else if (type === 'asphalt') {
+                // Weathered concrete/asphalt with painted yellow center dashes
+                ctx.fillStyle = '#334155';
+                ctx.fillRect(0, 0, 512, 512);
+                for (let i = 0; i < 2400; i++) {
+                    const c = 42 + Math.floor(Math.random() * 35);
+                    ctx.fillStyle = `rgb(${c}, ${c + 4}, ${c + 10})`;
+                    ctx.fillRect(Math.random() * 512, Math.random() * 512, 3, 3);
+                }
+                // Edge lines
+                ctx.fillStyle = 'rgba(248, 250, 252, 0.65)';
+                ctx.fillRect(18, 0, 10, 512);
+                ctx.fillRect(484, 0, 10, 512);
+                // Center dashed yellow line
+                ctx.fillStyle = 'rgba(250, 204, 21, 0.85)';
+                ctx.fillRect(249, 20, 14, 100);
+                ctx.fillRect(249, 190, 14, 100);
+                ctx.fillRect(249, 360, 14, 100);
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(1, 14);
+            return tex;
+        }
+
+        function createBrickTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#2d3328';
+            ctx.fillRect(0, 0, 256, 256);
+            const rows = 8, cols = 4;
+            const bh = 256 / rows, bw = 256 / cols;
+            for (let r = 0; r < rows; r++) {
+                const offset = (r % 2) * (bw / 2);
+                for (let c = -1; c <= cols; c++) {
+                    const shade = Math.random();
+                    const red = 105 + Math.floor(shade * 35);
+                    const grn = 68 + Math.floor(shade * 22);
+                    const blu = 55 + Math.floor(shade * 18);
+                    ctx.fillStyle = `rgb(${red},${grn},${blu})`;
+                    ctx.fillRect(c * bw + offset + 2, r * bh + 2, bw - 4, bh - 4);
+                    // Random moss flecks
+                    if (Math.random() > 0.65) {
+                        ctx.fillStyle = 'rgba(74, 117, 52, 0.55)';
+                        ctx.fillRect(c * bw + offset + 2, r * bh + 2, bw * 0.45, 7);
+                    }
+                }
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        /* =====================================================================
+         * 3. WEB AUDIO API SOUND SYNTHESIZER (Zero external URLs)
+         * ===================================================================== */
+        class SoundEngine {
+            constructor() {
+                this.ctx = null;
+                this.muted = false;
+            }
+            init() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+            playTone(freqStart, freqEnd, duration, type = 'sine', gainVal = 0.12) {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freqStart, now);
+                osc.frequency.exponentialRampToValueAtTime(freqEnd, now + duration);
+                gain.gain.setValueAtTime(gainVal, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + duration);
+            }
+            jump() { this.playTone(220, 520, 0.18, 'triangle', 0.14); }
+            coin() {
+                this.playTone(880, 1320, 0.09, 'sine', 0.1);
+                setTimeout(() => this.playTone(1320, 1760, 0.12, 'sine', 0.09), 55);
+            }
+            boost() {
+                this.playTone(300, 900, 0.35, 'sawtooth', 0.08);
+                setTimeout(() => this.playTone(550, 1100, 0.3, 'triangle', 0.1), 80);
+            }
+            crash() { this.playTone(160, 40, 0.35, 'sawtooth', 0.18); }
+            switch() { this.playTone(440, 660, 0.08, 'sine', 0.07); }
+        }
+
+        const sfx = new SoundEngine();
+
+        /* =====================================================================
+         * 4. THREE.JS SCENE, LIGHTING & GAME STATE
+         * ===================================================================== */
+        const canvas = document.getElementById('game-canvas');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(BIOMES[0].skyColor);
+        scene.fog = new THREE.FogExp2(BIOMES[0].fogColor, BIOMES[0].fogDensity);
+
+        const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 220);
+        camera.position.set(0, 4.2, 8.2);
+
+        // Lighting
+        const hemiLight = new THREE.HemisphereLight(BIOMES[0].hemiSky, BIOMES[0].hemiGround, 0.9);
+        scene.add(hemiLight);
+
+        const sunLight = new THREE.DirectionalLight(BIOMES[0].sunColor, BIOMES[0].sunIntensity);
+        sunLight.position.set(16, 28, 12);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 1024;
+        sunLight.shadow.mapSize.height = 1024;
+        sunLight.shadow.camera.near = 2;
+        sunLight.shadow.camera.far = 90;
+        const d = 22;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        scene.add(sunLight);
+
+        // Pre-build textures for all 4 biomes
+        const surfaceTextures = {
+            boardwalk: createSurfaceTexture('boardwalk'),
+            strawberry: createSurfaceTexture('strawberry'),
+            jungle: createSurfaceTexture('jungle'),
+            asphalt: createSurfaceTexture('asphalt')
+        };
+        const brickTexture = createBrickTexture();
+
+        // Track / Ground Mesh (infinite scrolling texture)
+        const TRACK_WIDTH = 10.5;
+        const TRACK_LENGTH = 180;
+        const groundGeo = new THREE.PlaneGeometry(TRACK_WIDTH, TRACK_LENGTH);
+        const groundMat = new THREE.MeshStandardMaterial({
+            map: surfaceTextures.boardwalk,
+            roughness: BIOMES[0].groundRoughness,
+            metalness: BIOMES[0].groundMetalness
+        });
+        const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+        groundMesh.rotation.x = -Math.PI / 2;
+        groundMesh.position.z = -TRACK_LENGTH / 2 + 18;
+        groundMesh.receiveShadow = true;
+        scene.add(groundMesh);
+
+        // Side banks / walls
+        const bankGeo = new THREE.BoxGeometry(18, 1.2, TRACK_LENGTH);
+        const bankMat = new THREE.MeshStandardMaterial({ color: 0x3b5c36, roughness: 0.9 });
+        const leftBank = new THREE.Mesh(bankGeo, bankMat);
+        leftBank.position.set(-TRACK_WIDTH / 2 - 9, -0.35, -TRACK_LENGTH / 2 + 18);
+        leftBank.receiveShadow = true;
+        scene.add(leftBank);
+        const rightBank = new THREE.Mesh(bankGeo, bankMat);
+        rightBank.position.set(TRACK_WIDTH / 2 + 9, -0.35, -TRACK_LENGTH / 2 + 18);
+        rightBank.receiveShadow = true;
+        scene.add(rightBank);
+
+        // Water wake / glossy sheen edges on sides
+        const curbGeo = new THREE.BoxGeometry(0.45, 0.35, TRACK_LENGTH);
+        const curbMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2c, roughness: 0.75 });
+        const leftCurb = new THREE.Mesh(curbGeo, curbMat);
+        leftCurb.position.set(-TRACK_WIDTH / 2 - 0.2, 0.08, -TRACK_LENGTH / 2 + 18);
+        scene.add(leftCurb);
+        const rightCurb = new THREE.Mesh(curbGeo, curbMat);
+        rightCurb.position.set(TRACK_WIDTH / 2 + 0.2, 0.08, -TRACK_LENGTH / 2 + 18);
+        scene.add(rightCurb);
+
+        /* =====================================================================
+         * 5. PLAYER CHARACTER: Coral-Pink Skateboard + Tiny Rider + Glider Wing
+         * ===================================================================== */
+        const playerGroup = new THREE.Group();
+        scene.add(playerGroup);
+
+        // Coral-pink hover/skateboard deck
+        const boardMat = new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.28, metalness: 0.15 });
+        const boardDeck = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.12, 2.0), boardMat);
+        boardDeck.position.y = 0.22;
+        boardDeck.castShadow = true;
+        playerGroup.add(boardDeck);
+
+        // Rounded nose & tail
+        const capGeo = new THREE.CylinderGeometry(0.425, 0.425, 0.12, 16);
+        const noseCap = new THREE.Mesh(capGeo, boardMat);
+        noseCap.position.set(0, 0.22, -1.0);
+        playerGroup.add(noseCap);
+        const tailCap = new THREE.Mesh(capGeo, boardMat);
+        tailCap.position.set(0, 0.22, 1.0);
+        playerGroup.add(tailCap);
+
+        // Subtle dark grip strip
+        const grip = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.02, 1.5), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+        grip.position.set(0, 0.29, 0);
+        playerGroup.add(grip);
+
+        // Wheels (glow softly on water)
+        const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 });
+        const wheelGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.14, 12);
+        wheelGeo.rotateZ(Math.PI / 2);
+        [[-0.36, -0.62], [0.36, -0.62], [-0.36, 0.62], [0.36, 0.62]].forEach(([wx, wz]) => {
+            const w = new THREE.Mesh(wheelGeo, wheelMat);
+            w.position.set(wx, 0.11, wz);
+            playerGroup.add(w);
+        });
+
+        // Tiny Rider Character
+        const rider = new THREE.Group();
+        rider.position.y = 0.3;
+        playerGroup.add(rider);
+
+        const skinMat = new THREE.MeshStandardMaterial({ color: 0x8d5524, roughness: 0.6 });
+        const shirtMat = new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.7 });
+        const hairMat = new THREE.MeshStandardMaterial({ color: 0x3e2723, roughness: 0.8 });
+
+        // Legs
+        const legGeo = new THREE.BoxGeometry(0.18, 0.42, 0.18);
+        const legL = new THREE.Mesh(legGeo, skinMat);
+        legL.position.set(-0.16, 0.22, 0.08);
+        legL.castShadow = true;
+        rider.add(legL);
+        const legR = new THREE.Mesh(legGeo, skinMat);
+        legR.position.set(0.16, 0.22, -0.08);
+        legR.castShadow = true;
+        rider.add(legR);
+
+        // Torso
+        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.52, 0.32), shirtMat);
+        torso.position.y = 0.66;
+        torso.castShadow = true;
+        rider.add(torso);
+
+        // Outstretched balancing arms
+        const armGeo = new THREE.BoxGeometry(0.55, 0.14, 0.14);
+        const armL = new THREE.Mesh(armGeo, skinMat);
+        armL.position.set(-0.46, 0.78, 0);
+        armL.rotation.z = 0.22;
+        armL.castShadow = true;
+        rider.add(armL);
+        const armR = new THREE.Mesh(armGeo, skinMat);
+        armR.position.set(0.46, 0.78, 0);
+        armR.rotation.z = -0.22;
+        armR.castShadow = true;
+        rider.add(armR);
+
+        // Head
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 16), skinMat);
+        head.position.y = 1.18;
+        head.castShadow = true;
+        rider.add(head);
+
+        // Leaf/curly crown hair
+        const hair = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26, 0), hairMat);
+        hair.position.set(0, 1.38, 0.04);
+        hair.scale.set(1.2, 0.7, 1.1);
+        rider.add(hair);
+
+        // Triangular Hang-Glider Wing (visible during glide mode)
+        const gliderGroup = new THREE.Group();
+        gliderGroup.position.set(0, 2.25, 0.1);
+        gliderGroup.visible = false;
+        const wingShape = new THREE.Shape();
+        wingShape.moveTo(0, -1.0);
+        wingShape.lineTo(-2.4, 0.85);
+        wingShape.lineTo(0, 0.45);
+        wingShape.lineTo(2.4, 0.85);
+        wingShape.closePath();
+        const wingGeo = new THREE.ShapeGeometry(wingShape);
+        wingGeo.rotateX(Math.PI / 2);
+        const wingMat = new THREE.MeshStandardMaterial({
+            color: 0xfef3c7,
+            emissive: 0xf59e0b,
+            emissiveIntensity: 0.12,
+            side: THREE.DoubleSide,
+            roughness: 0.5
+        });
+        let gameState = 'menu'; // 'menu' | 'playing' | 'paused' | 'gameover' | 'complete'
+        let currentBiomeIdx = 0;
+        let currentCameraIdx = 0;
+        let score = 0;
+        let distance = 0;
+        let highScore = saveData.highScore;
+        let runGems = 0;
+        let runTime = 0;
+        let cleanStreakTime = 0;
+        let topDownTime = 0;
+        let lastCheckpointMin = 0;
+        let usedReviveThisRun = false;
+        let baseSpeed = 24;
+        let playerX = 0;
+        let playerY = 0;
+        let playerVelY = 0;
+        let glideTimer = 0;
+        let spawnTimer = 0;
+        let sceneryTimer = 0;
+        let rampTimer = 0;
+        let coinTimer = 0;
+        let particleTimer = 0;
+
+        const keys = { left: false, right: false };
+
+        function unlockAchievement(id) {
+            if (saveData.achievements[id]) return;
+            saveData.achievements[id] = true;
+            const ach = ACHIEVEMENTS.find(a => a.id === id);
+            if (ach) {
+                sfx.coin();
+                showToast(`Badge Unlocked: ${ach.icon} ${ach.title}`);
+            }
+            persistSave();
+        }
+
+        function updateMetaUI() {
+            const count = Object.keys(saveData.achievements).length;
+            const pill = document.getElementById('badge-count-pill');
+            if (pill) pill.textContent = `${count}/${ACHIEVEMENTS.length}`;
+            const hs = document.getElementById('start-highscore');
+            if (hs) hs.textContent = saveData.highScore;
+            const tg = document.getElementById('start-total-gems');
+            if (tg) tg.textContent = saveData.totalGems;
+        }
+
+        function renderLevelCheckpoints(targetSeconds) {
+            const container = document.getElementById('hud-checkpoints');
+            if (!container) return;
+            container.innerHTML = '';
+            const totalMins = Math.floor(targetSeconds / 60);
+            for (let m = 1; m < totalMins; m++) {
+                const tick = document.createElement('div');
+                tick.className = 'absolute top-0 bottom-0 w-0.5 bg-white/75';
+                tick.style.left = `${(m * 60 / targetSeconds) * 100}%`;
+                container.appendChild(tick);
+            }
+        }
+
+        function renderLevelsGrid() {
+            const grid = document.getElementById('levels-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            BIOMES.forEach((b, idx) => {
+                const unlocked = idx < saveData.unlockedLevels;
+                const st = saveData.levelStats[idx] || { bestTime: 0, stars: 0, completed: false, pct: 0 };
+                const card = document.createElement('div');
+                card.className = `rounded-2xl p-4 border transition flex flex-col justify-between ${unlocked ? 'bg-white/10 border-white/20 hover:bg-white/15 cursor-pointer' : 'bg-slate-900/60 border-white/10 opacity-60'}`;
+                const starsHtml = '★'.repeat(st.stars) + '<span class="opacity-25">' + '★'.repeat(3 - st.stars) + '</span>';
+                card.innerHTML = `
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full" style="background:${b.dotColor}33; color:${b.dotColor}">Level ${idx + 1}</span>
+                            <span class="text-sm text-amber-300 tracking-widest">${unlocked ? starsHtml : '🔒'}</span>
+                        </div>
+                        <h3 class="text-base font-black text-white">${b.fullTitle}</h3>
+                        <p class="text-[11px] text-white/70 mt-0.5">${b.surfaceName} • Goal: ${formatTime(b.targetSeconds)}</p>
+                    </div>
+                    <div class="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between text-[11px]">
+                        <span class="text-white/70">Best: <strong class="text-white">${formatTime(st.bestTime)}</strong> (${Math.round(st.pct)}%)</span>
+                        ${unlocked ? `<button class="px-3 py-1 rounded-lg bg-pink-500 hover:bg-pink-400 font-bold text-white uppercase text-[10px]">Ride</button>` : '<span class="text-white/40 font-semibold">Locked</span>'}
+                    </div>
+                `;
+                if (unlocked) {
+                    card.addEventListener('click', () => {
+                        applyBiome(idx);
+                        document.getElementById('levels-screen').classList.add('hidden');
+                        document.getElementById('levels-screen').classList.remove('flex');
+                        startGame();
+                    });
+                }
+                grid.appendChild(card);
+            });
+        }
+
+        function renderAchievementsGrid() {
+            const grid = document.getElementById('achievements-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            ACHIEVEMENTS.forEach(a => {
+                const earned = !!saveData.achievements[a.id];
+                const el = document.createElement('div');
+                el.className = `rounded-2xl p-3.5 border flex items-center gap-3 ${earned ? 'bg-amber-400/15 border-amber-300/40' : 'bg-white/5 border-white/10 opacity-60'}`;
+                el.innerHTML = `
+                    <div class="w-11 h-11 rounded-xl flex items-center justify-center text-2xl ${earned ? 'bg-amber-400/25' : 'bg-white/10 grayscale'}">${a.icon}</div>
+                    <div>
+                        <div class="text-sm font-black ${earned ? 'text-amber-200' : 'text-white/80'}">${a.title}</div>
+                        <div class="text-[11px] text-white/65">${a.desc}</div>
+                    </div>
+                `;
+                grid.appendChild(el);
+            });
+        }
+
+        function spawnObstacle(zPos) {
+            const laneX = (Math.random() - 0.5) * (TRACK_WIDTH - 2.4);
+            const isRock = Math.random() > 0.45;
+            let mesh;
+            if (isRock) {
+                mesh = new THREE.Mesh(
+                    new THREE.DodecahedronGeometry(0.75 + Math.random() * 0.35, 0),
+                    new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.85 })
+                );
+                mesh.scale.set(1.2, 0.9, 1.0);
+                mesh.position.set(laneX, 0.55, zPos);
+            } else {
+                mesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.5, 0.85, 0.95),
+                    new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 })
+                );
+                mesh.position.set(laneX, 0.42, zPos);
+            }
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            scene.add(mesh);
+            obstacles.push(mesh);
+        }
+
+        function spawnCoinLine(zPos) {
+            const laneX = (Math.random() - 0.5) * (TRACK_WIDTH - 3.0);
+            const coinGeo = new THREE.OctahedronGeometry(0.38, 0);
+            const coinMat = new THREE.MeshStandardMaterial({
+                color: 0xfbbf24,
+                emissive: 0xd97706,
+                emissiveIntensity: 0.35,
+                metalness: 0.8,
+                roughness: 0.2
+            });
+            for (let i = 0; i < 4; i++) {
+                const coin = new THREE.Mesh(coinGeo, coinMat);
+                coin.position.set(laneX, 1.0, zPos - i * 2.8);
+                scene.add(coin);
+                coins.push(coin);
+            }
+        }
+
+        function spawnBoostRamp(zPos) {
+            const laneX = (Math.random() - 0.5) * (TRACK_WIDTH - 3.6);
+            const rampGeo = new THREE.BoxGeometry(2.4, 0.25, 3.2);
+            const rampMat = new THREE.MeshStandardMaterial({
+                color: 0xec4899,
+                emissive: 0xdb2777,
+                emissiveIntensity: 0.3,
+                roughness: 0.35
+            });
+            const ramp = new THREE.Mesh(rampGeo, rampMat);
+            ramp.rotation.x = 0.28;
+            ramp.position.set(laneX, 0.35, zPos);
+            ramp.castShadow = true;
+            scene.add(ramp);
+            ramps.push(ramp);
+        }
+
+        function emitParticle(x, y, z) {
+            if (particles.length > 65) return;
+            const biome = BIOMES[currentBiomeIdx];
+            const size = biome.particleStyle === 'water' ? 0.16 : 0.1;
+            const p = new THREE.Mesh(
+                new THREE.BoxGeometry(size, size, size),
+                new THREE.MeshBasicMaterial({ color: biome.particleColor, transparent: true, opacity: 0.8 })
+            );
+            p.position.set(x + (Math.random() - 0.5) * 0.5, y + 0.12, z + 0.85);
+            p.userData = {
+                vx: (Math.random() - 0.5) * 2.2,
+                vy: 1.5 + Math.random() * 2.2,
+                vz: 4.5 + Math.random() * 3,
+                life: 0.45
+            };
+            scene.add(p);
+            particles.push(p);
+        }
+
+        /* =====================================================================
+         * 7. GAME LOOP STATE & CONTROLS
+         * ===================================================================== */
+        let gameState = 'menu'; // 'menu' | 'playing' | 'paused' | 'gameover'
+        let currentBiomeIdx = 0;
+        let currentCameraIdx = 0;
+        let score = 0;
+        let distance = 0;
+        let highScore = Number(localStorage.getItem('tiny_surf_best') || 0);
+        let baseSpeed = 24;
+        let playerX = 0;
+        let playerY = 0;
+        let playerVelY = 0;
+        let glideTimer = 0;
+        let spawnTimer = 0;
+        let sceneryTimer = 0;
+        let rampTimer = 0;
+        let coinTimer = 0;
+        let particleTimer = 0;
+
+        const keys = { left: false, right: false };
+
+        function showToast(msg) {
+            const toast = document.getElementById('status-toast');
+            toast.textContent = msg;
+            toast.style.opacity = '1';
+            clearTimeout(toast._tid);
+            toast._tid = setTimeout(() => { toast.style.opacity = '0'; }, 1600);
+        }
+
+        function applyBiome(idx) {
+            currentBiomeIdx = idx % BIOMES.length;
+            const b = BIOMES[currentBiomeIdx];
+            scene.background = new THREE.Color(b.skyColor);
+            scene.fog.color = new THREE.Color(b.fogColor);
+            scene.fog.density = b.fogDensity;
+            sunLight.color = new THREE.Color(b.sunColor);
+            sunLight.intensity = b.sunIntensity;
+            hemiLight.color = new THREE.Color(b.hemiSky);
+            hemiLight.groundColor = new THREE.Color(b.hemiGround);
+            groundMat.map = surfaceTextures[b.id];
+            groundMat.roughness = b.groundRoughness;
+            groundMat.metalness = b.groundMetalness;
+            groundMat.needsUpdate = true;
+
+            // Update UI labels
+            document.getElementById('hud-biome').textContent = b.name;
+            document.getElementById('start-biome-label').textContent = b.name;
+            document.getElementById('biome-dot').style.backgroundColor = b.dotColor;
+            document.getElementById('hud-surface').textContent = b.surfaceName;
+            document.getElementById('hud-physics').textContent = b.physicsLabel;
+            document.getElementById('hud-level-name').textContent = `L${currentBiomeIdx + 1}: ${b.name}`;
+            document.getElementById('hud-target-time').textContent = formatTime(b.targetSeconds);
+            renderLevelCheckpoints(b.targetSeconds);
+
+            // Track visited surfaces for Surface Master achievement
+            saveData.visitedBiomes[b.id] = true;
+            if (Object.keys(saveData.visitedBiomes).length >= BIOMES.length) {
+                unlockAchievement('surface_master');
+            }
+
+            // Clear old side scenery so new biome props stream in
+            sceneryProps.forEach(p => scene.remove(p));
+            sceneryProps.length = 0;
+            for (let z = 10; z > -140; z -= 14) spawnSceneryPair(z);
+
+            if (gameState === 'playing') {
+                sfx.switch();
+                showToast(`${b.name} • ${b.surfaceName}`);
+            }
+        }
+
+        function cycleCamera() {
+            currentCameraIdx = (currentCameraIdx + 1) % CAMERA_MODES.length;
+            const label = CAMERA_MODES[currentCameraIdx];
+            document.getElementById('hud-camera').textContent = label;
+            document.getElementById('start-camera-label').textContent = label;
+            if (label === 'Eye-Level') unlockAchievement('first_person_thrill');
+            sfx.switch();
+            if (gameState === 'playing') showToast(`Camera: ${label}`);
+        }
+
+        function triggerJump() {
+            if (gameState !== 'playing') return;
+            if (playerY <= 0.02) {
+                playerVelY = 12.2;
+                sfx.jump();
+            }
+        }
+
+        function startGame() {
+            sfx.init();
+            gameState = 'playing';
+            score = 0;
+            distance = 0;
+            runGems = 0;
+            runTime = 0;
+            cleanStreakTime = 0;
+            topDownTime = 0;
+            lastCheckpointMin = 0;
+            usedReviveThisRun = false;
+            baseSpeed = 24;
+            playerX = 0;
+            playerY = 0;
+            playerVelY = 0;
+            glideTimer = 0;
+            gliderGroup.visible = false;
+
+            const b = BIOMES[currentBiomeIdx];
+            renderLevelCheckpoints(b.targetSeconds);
+            document.getElementById('hud-gems').textContent = '0';
+            document.getElementById('hud-time').textContent = '00:00';
+            document.getElementById('hud-progress-bar').style.width = '0%';
+
+            // Clear entities
+            [obstacles, coins, ramps].forEach(arr => {
+                arr.forEach(o => scene.remove(o));
+                arr.length = 0;
+            });
+
+            document.getElementById('start-screen').classList.add('opacity-0', 'pointer-events-none');
+            document.getElementById('gameover-screen').classList.add('hidden');
+            document.getElementById('gameover-screen').classList.remove('flex');
+            document.getElementById('complete-screen').classList.add('hidden');
+            document.getElementById('complete-screen').classList.remove('flex');
+            document.getElementById('pause-screen').classList.add('hidden');
+            document.getElementById('pause-screen').classList.remove('flex');
+            document.getElementById('hud').classList.remove('opacity-0');
+        }
+
+        function returnToMenu() {
+            gameState = 'menu';
+            ['gameover-screen', 'complete-screen', 'pause-screen', 'levels-screen', 'achievements-screen'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) { el.classList.add('hidden'); el.classList.remove('flex'); }
+            });
+            document.getElementById('hud').classList.add('opacity-0');
+            document.getElementById('start-screen').classList.remove('opacity-0', 'pointer-events-none');
+            updateMetaUI();
+        }
+
+        function triggerLevelComplete() {
+            gameState = 'complete';
+            sfx.boost();
+            AdManager.recordRunComplete();
+            const b = BIOMES[currentBiomeIdx];
+            const finalScore = Math.floor(score);
+            const stars = runGems >= b.starGems[2] ? 3 : (runGems >= b.starGems[1] ? 2 : 1);
+
+            const st = saveData.levelStats[currentBiomeIdx];
+            st.completed = true;
+            st.pct = 100;
+            st.bestTime = Math.max(st.bestTime, runTime);
+            st.stars = Math.max(st.stars, stars);
+            saveData.totalGems += runGems;
+            if (finalScore > saveData.highScore) saveData.highScore = finalScore;
+            if (currentBiomeIdx + 1 >= saveData.unlockedLevels && saveData.unlockedLevels < BIOMES.length) {
+                saveData.unlockedLevels = currentBiomeIdx + 2;
+            }
+            if (saveData.levelStats.every(s => s.completed)) {
+                unlockAchievement('champion_surfer');
+            }
+            persistSave();
+
+            document.getElementById('lc-stars').innerHTML = '★'.repeat(stars) + '<span class="opacity-25">' + '★'.repeat(3 - stars) + '</span>';
+            document.getElementById('lc-score').textContent = finalScore;
+            document.getElementById('lc-gems').textContent = runGems;
+            document.getElementById('lc-time').textContent = formatTime(runTime);
+            document.getElementById('btn-double-gems').disabled = false;
+            document.getElementById('btn-double-gems').textContent = 'Watch Short Ad • 2× Gems Bonus';
+            document.getElementById('complete-screen').classList.remove('hidden');
+            document.getElementById('complete-screen').classList.add('flex');
+            AdManager.maybeShowInterstitial('level_complete');
+        }
+
+        function triggerGameOver() {
+            gameState = 'gameover';
+            sfx.crash();
+            AdManager.recordRunComplete();
+            const b = BIOMES[currentBiomeIdx];
+            const finalScore = Math.floor(score);
+            const pct = Math.min(99, (runTime / b.targetSeconds) * 100);
+            const st = saveData.levelStats[currentBiomeIdx];
+            st.bestTime = Math.max(st.bestTime, runTime);
+            st.pct = Math.max(st.pct, pct);
+            saveData.totalGems += runGems;
+            if (finalScore > saveData.highScore) {
+                saveData.highScore = finalScore;
+                highScore = finalScore;
+                localStorage.setItem('tiny_surf_best', highScore);
+            }
+            persistSave();
+
+            document.getElementById('go-score').textContent = finalScore;
+            document.getElementById('go-time').textContent = formatTime(runTime);
+            document.getElementById('go-best').textContent = saveData.highScore;
+            const revBtn = document.getElementById('btn-revive-ad');
+            revBtn.classList.toggle('hidden', usedReviveThisRun);
+            document.getElementById('gameover-screen').classList.remove('hidden');
+            document.getElementById('gameover-screen').classList.add('flex');
+            AdManager.maybeShowInterstitial('game_over');
+        }
+
+        function triggerGameOver() {
+            gameState = 'gameover';
+            sfx.crash();
+            const finalScore = Math.floor(score);
+            if (finalScore > highScore) {
+                highScore = finalScore;
+                localStorage.setItem('tiny_surf_best', highScore);
+            }
+            document.getElementById('go-score').textContent = finalScore;
+            document.getElementById('go-dist').textContent = Math.floor(distance);
+            document.getElementById('go-best').textContent = highScore;
+            document.getElementById('start-highscore').textContent = highScore;
+            document.getElementById('gameover-screen').classList.remove('hidden');
+            document.getElementById('gameover-screen').classList.add('flex');
+        }
+
+        function togglePause() {
+            if (gameState === 'playing') {
+                gameState = 'paused';
+                document.getElementById('pause-screen').classList.remove('hidden');
+                document.getElementById('pause-screen').classList.add('flex');
+            } else if (gameState === 'paused') {
+                gameState = 'playing';
+                document.getElementById('pause-screen').classList.add('hidden');
+                document.getElementById('pause-screen').classList.remove('flex');
+            }
+        }
+
+        // Event Listeners: Buttons
+        document.getElementById('btn-play').addEventListener('click', startGame);
+        document.getElementById('btn-play-again').addEventListener('click', startGame);
+        document.getElementById('btn-restart-pause').addEventListener('click', startGame);
+        document.getElementById('btn-menu-pause').addEventListener('click', returnToMenu);
+        document.getElementById('btn-go-menu').addEventListener('click', returnToMenu);
+        document.getElementById('btn-lc-menu').addEventListener('click', returnToMenu);
+        document.getElementById('btn-resume').addEventListener('click', togglePause);
+        document.getElementById('btn-pause').addEventListener('click', togglePause);
+        document.getElementById('btn-camera').addEventListener('click', cycleCamera);
+        document.getElementById('start-btn-camera').addEventListener('click', cycleCamera);
+        document.getElementById('btn-biome').addEventListener('click', () => applyBiome(currentBiomeIdx + 1));
+        document.getElementById('start-btn-biome').addEventListener('click', () => applyBiome(currentBiomeIdx + 1));
+
+        document.getElementById('btn-open-levels').addEventListener('click', () => {
+            renderLevelsGrid();
+            document.getElementById('levels-screen').classList.remove('hidden');
+            document.getElementById('levels-screen').classList.add('flex');
+        });
+        document.getElementById('btn-close-levels').addEventListener('click', () => {
+            document.getElementById('levels-screen').classList.add('hidden');
+            document.getElementById('levels-screen').classList.remove('flex');
+        });
+        document.getElementById('btn-open-achievements').addEventListener('click', () => {
+            renderAchievementsGrid();
+            document.getElementById('achievements-screen').classList.remove('hidden');
+            document.getElementById('achievements-screen').classList.add('flex');
+        });
+        document.getElementById('btn-close-achievements').addEventListener('click', () => {
+            document.getElementById('achievements-screen').classList.add('hidden');
+            document.getElementById('achievements-screen').classList.remove('flex');
+        });
+
+        // Opt-In Rewarded Ads
+        document.getElementById('btn-revive-ad').addEventListener('click', () => {
+            AdManager.showRewardedAd('Revive & Continue Your Run', () => {
+                usedReviveThisRun = true;
+                // Clear nearby obstacles so the revive is fair
+                for (let i = obstacles.length - 1; i >= 0; i--) {
+                    if (obstacles[i].position.z > -22) {
+                        scene.remove(obstacles[i]);
+                        obstacles.splice(i, 1);
+                    }
+                }
+                glideTimer = 2.0; // Brief shield glide on revive
+                gameState = 'playing';
+                document.getElementById('gameover-screen').classList.add('hidden');
+                document.getElementById('gameover-screen').classList.remove('flex');
+                showToast('REVIVED! KEEP RIDING');
+            });
+        });
+
+        document.getElementById('btn-double-gems').addEventListener('click', () => {
+            const btn = document.getElementById('btn-double-gems');
+            if (btn.disabled) return;
+            AdManager.showRewardedAd('Claim 2× Gems Bonus', () => {
+                saveData.totalGems += runGems;
+                persistSave();
+                document.getElementById('lc-gems').textContent = runGems * 2;
+                btn.disabled = true;
+                btn.textContent = '2× Gems Claimed!';
+                showToast(`+${runGems} BONUS GEMS!`);
+            });
+        });
+
+        document.getElementById('btn-next-level').addEventListener('click', () => {
+            applyBiome((currentBiomeIdx + 1) % BIOMES.length);
+            startGame();
+        });
+
+        // Keyboard Controls
+        window.addEventListener('keydown', e => {
+            const k = e.key.toLowerCase();
+            if (k === 'arrowleft' || k === 'a') keys.left = true;
+            if (k === 'arrowright' || k === 'd') keys.right = true;
+            if (k === ' ' || k === 'arrowup' || k === 'w') {
+                if (gameState === 'menu') startGame();
+                else triggerJump();
+            }
+            if (k === 'v' || k === 'c') cycleCamera();
+            if (k === 'e') applyBiome(currentBiomeIdx + 1);
+            if (k === 'p') togglePause();
+        });
+        window.addEventListener('keyup', e => {
+            const k = e.key.toLowerCase();
+            if (k === 'arrowleft' || k === 'a') keys.left = false;
+            if (k === 'arrowright' || k === 'd') keys.right = false;
+        });
+
+        // Mobile Touch Controls
+        function bindHoldButton(id, keyName) {
+            const el = document.getElementById(id);
+            const start = e => { e.preventDefault(); keys[keyName] = true; el.classList.add('active'); };
+            const end = e => { e.preventDefault(); keys[keyName] = false; el.classList.remove('active'); };
+            el.addEventListener('touchstart', start, { passive: false });
+            el.addEventListener('touchend', end, { passive: false });
+            el.addEventListener('mousedown', start);
+            el.addEventListener('mouseup', end);
+            el.addEventListener('mouseleave', end);
+        }
+        bindHoldButton('touch-left', 'left');
+        bindHoldButton('touch-right', 'right');
+        const jumpBtn = document.getElementById('touch-jump');
+        jumpBtn.addEventListener('touchstart', e => { e.preventDefault(); triggerJump(); jumpBtn.classList.add('active'); }, { passive: false });
+        jumpBtn.addEventListener('touchend', () => jumpBtn.classList.remove('active'));
+        jumpBtn.addEventListener('mousedown', () => triggerJump());
+
+        // Swipe up to jump
+        let touchStartY = 0;
+        window.addEventListener('touchstart', e => { touchStartY = e.touches[0].clientY; }, { passive: true });
+        window.addEventListener('touchend', e => {
+            if (touchStartY - e.changedTouches[0].clientY > 45) triggerJump();
+        }, { passive: true });
+
+        // Resize Handler
+        function onResize() {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, h);
+        }
+        window.addEventListener('resize', onResize);
+        onResize();
+
+        /* =====================================================================
+         * 8. MAIN ANIMATION LOOP
+         * ===================================================================== */
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const biome = BIOMES[currentBiomeIdx];
+
+            if (gameState !== 'paused') {
+                const effectiveSpeed = (gameState === 'playing' ? baseSpeed : 14) * biome.speedMult;
+
+                // Scroll ground texture seamlessly
+                groundMat.map.offset.y += effectiveSpeed * dt * 0.08;
+
+                // Move scenery props
+                sceneryTimer += dt;
+                if (sceneryTimer > 14 / effectiveSpeed) {
+                    sceneryTimer = 0;
+                    spawnSceneryPair(-140);
+                }
+                for (let i = sceneryProps.length - 1; i >= 0; i--) {
+                    const p = sceneryProps[i];
+                    p.position.z += effectiveSpeed * dt;
+                    if (p.position.z > 20) {
+                        scene.remove(p);
+                        sceneryProps.splice(i, 1);
+                    }
+                }
+
+                if (gameState === 'playing') {
+                    // Increase difficulty gradually
+                    baseSpeed = Math.min(44, baseSpeed + dt * 0.35);
+                    distance += effectiveSpeed * dt * 0.55;
+                    score += effectiveSpeed * dt * 0.85;
+                    runTime += dt;
+                    cleanStreakTime += dt;
+
+                    if (CAMERA_MODES[currentCameraIdx] === 'Top-Down') {
+                        topDownTime += dt;
+                        if (topDownTime >= 60) unlockAchievement('top_down_pro');
+                    }
+                    if (runTime >= 30) unlockAchievement('first_ride');
+                    if (cleanStreakTime >= 60) unlockAchievement('flawless_flow');
+
+                    // 1-minute checkpoint motivation toast
+                    const currentMin = Math.floor(runTime / 60);
+                    if (currentMin > lastCheckpointMin && runTime < biome.targetSeconds) {
+                        lastCheckpointMin = currentMin;
+                        score += 250;
+                        sfx.boost();
+                        showToast(`Checkpoint ${currentMin}:00! +250`);
+                    }
+
+                    // Check level completion (4-5 min goal)
+                    if (runTime >= biome.targetSeconds) {
+                        triggerLevelComplete();
+                        return;
+                    }
+                    } else if (playerY > 0 || playerVelY !== 0) {
+                        playerVelY -= 32 * dt;
+                        playerY += playerVelY * dt;
+                        if (playerY <= 0) {
+                            playerY = 0;
+                            playerVelY = 0;
+                        }
+                    }
+
+                    // Surface particles (splashes, dust, sparks)
+                    particleTimer += dt;
+                    if (playerY < 0.25 && particleTimer > 0.04) {
+                        particleTimer = 0;
+                        emitParticle(playerX, playerY, 0);
+                    }
+
+                    // Spawn Obstacles, Coins, and Pink Boost Ramps
+                    spawnTimer += dt;
+                    if (spawnTimer > Math.max(0.55, 1.4 - distance * 0.0012)) {
+                        spawnTimer = 0;
+                        spawnObstacle(-125);
+                    }
+                    coinTimer += dt;
+                    if (coinTimer > 2.4) {
+                        coinTimer = 0;
+                        spawnCoinLine(-125);
+                    }
+                    rampTimer += dt;
+                    if (rampTimer > 9.5) {
+                        rampTimer = 0;
+                        spawnBoostRamp(-130);
+                    }
+
+                    // Update Obstacles & Check Collisions
+                    for (let i = obstacles.length - 1; i >= 0; i--) {
+                        const o = obstacles[i];
+                        o.position.z += effectiveSpeed * dt;
+                        if (o.position.z > 14) {
+                            scene.remove(o);
+                            obstacles.splice(i, 1);
+                            continue;
+                        }
+                        if (glideTimer <= 0 && playerY < 0.9 && Math.abs(o.position.z) < 1.15 && Math.abs(o.position.x - playerX) < 0.95) {
+                            triggerGameOver();
+                        }
+                    }
+
+                    // Update Coins
+                    for (let i = coins.length - 1; i >= 0; i--) {
+                        const c = coins[i];
+                        c.position.z += effectiveSpeed * dt;
+                        c.rotation.y += 4.2 * dt;
+                        if (c.position.z > 14) {
+                            scene.remove(c);
+                            coins.splice(i, 1);
+                            continue;
+                        }
+                        if (Math.abs(c.position.z) < 1.3 && Math.abs(c.position.x - playerX) < 1.1 && Math.abs(c.position.y - (playerY + 0.9)) < 1.4) {
+                            score += 50;
+                            runGems += 1;
+                            if (runGems >= 50) unlockAchievement('gem_hunter');
+                            document.getElementById('hud-gems').textContent = runGems;
+                            sfx.coin();
+                            scene.remove(c);
+                            coins.splice(i, 1);
+                        }
+                    }
+
+                    // Update Boost Ramps
+                    for (let i = ramps.length - 1; i >= 0; i--) {
+                        const r = ramps[i];
+                        r.position.z += effectiveSpeed * dt;
+                        if (r.position.z > 14) {
+                            scene.remove(r);
+                            ramps.splice(i, 1);
+                            continue;
+                        }
+                        if (playerY < 1.2 && Math.abs(r.position.z) < 1.6 && Math.abs(r.position.x - playerX) < 1.45) {
+                            glideTimer = 4.2;
+                            score += 100;
+                            saveData.totalGlides = (saveData.totalGlides || 0) + 1;
+                            if (saveData.totalGlides >= 5) unlockAchievement('sky_glider');
+                            sfx.boost();
+                            showToast('HANG-GLIDER BOOST!');
+                            scene.remove(r);
+                            ramps.splice(i, 1);
+                        }
+                    }
+
+                    // Update HUD counters & progress bar
+                    document.getElementById('hud-score').textContent = Math.floor(score);
+                    document.getElementById('hud-speed').textContent = Math.round(effectiveSpeed * 1.6);
+                    document.getElementById('hud-time').textContent = formatTime(runTime);
+                    document.getElementById('hud-progress-bar').style.width = `${Math.min(100, (runTime / biome.targetSeconds) * 100)}%`;
+                } else {
+                    // Gentle idle weave on start screen
+                    playerX = Math.sin(performance.now() * 0.001) * 1.4;
+                    playerGroup.rotation.z = -Math.cos(performance.now() * 0.001) * 0.12;
+                }
+
+                playerGroup.position.set(playerX, playerY, 0);
+
+                // Update Particles
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    const p = particles[i];
+                    p.userData.life -= dt;
+                    p.position.x += p.userData.vx * dt;
+                    p.position.y += p.userData.vy * dt;
+                    p.position.z += p.userData.vz * dt;
+                    p.userData.vy -= 8 * dt;
+                    p.material.opacity = Math.max(0, p.userData.life * 2);
+                    if (p.userData.life <= 0) {
+                        scene.remove(p);
+                        particles.splice(i, 1);
+                    }
+                }
+            }
+
+            // Smooth Camera View Interpolation (Chase / Eye-Level / Top-Down)
+            let targetPos, lookTarget;
+            if (currentCameraIdx === 0) {
+                // Chase View
+                targetPos = new THREE.Vector3(playerX * 0.7, playerY + 4.0, 8.2);
+                lookTarget = new THREE.Vector3(playerX * 0.5, playerY + 1.0, -14);
+            } else if (currentCameraIdx === 1) {
+                // Eye-Level View (immersive first-person rider perspective)
+                targetPos = new THREE.Vector3(playerX, playerY + 1.58, -0.35);
+                lookTarget = new THREE.Vector3(playerX * 0.9, playerY + 1.25, -24);
+            } else {
+                // Top-Down Bird's-Eye View
+                targetPos = new THREE.Vector3(playerX * 0.4, 21.5, 4.5);
+                lookTarget = new THREE.Vector3(playerX * 0.4, 0, -9);
+            }
+
+            camera.position.lerp(targetPos, 0.14);
+            camera.lookAt(lookTarget);
+
+            renderer.render(scene, camera);
+        }
+
+        // Initialize high score display and launch loop
+        window.onload = function () {
+            updateMetaUI();
+            applyBiome(0);
+            animate();
+        };
+    </script>
+</body>
+</html>
