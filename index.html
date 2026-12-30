@@ -982,6 +982,11 @@
         let particleTimer = 0;
 
         const keys = { left: false, right: false };
+        const sceneryProps = [];
+        const obstacles = [];
+        const coins = [];
+        const ramps = [];
+        const particles = [];
 
         function unlockAchievement(id) {
             if (saveData.achievements[id]) return;
@@ -1069,6 +1074,51 @@
                     </div>
                 `;
                 grid.appendChild(el);
+            });
+        }
+
+        function spawnSceneryPair(zPos) {
+            const biome = BIOMES[currentBiomeIdx];
+            [-1, 1].forEach(side => {
+                const prop = new THREE.Group();
+                const offset = TRACK_WIDTH / 2 + 2.2 + Math.random() * 3.8;
+                if (biome.id === 'asphalt' || biome.id === 'neon') {
+                    // Miniature street lamp / pillar
+                    const pole = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.12, 0.16, 3.6, 6),
+                        new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6 })
+                    );
+                    pole.position.y = 1.8;
+                    const lamp = new THREE.Mesh(
+                        new THREE.SphereGeometry(0.32, 8, 8),
+                        new THREE.MeshStandardMaterial({
+                            color: biome.id === 'neon' ? 0x38bdf8 : 0xfef08a,
+                            emissive: biome.id === 'neon' ? 0x0284c7 : 0xfacc15,
+                            emissiveIntensity: 0.7
+                        })
+                    );
+                    lamp.position.y = 3.7;
+                    prop.add(pole, lamp);
+                } else {
+                    // Miniature stylized tree
+                    const trunk = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.18, 0.28, 1.8, 6),
+                        new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 })
+                    );
+                    trunk.position.y = 0.9;
+                    const foliage = new THREE.Mesh(
+                        new THREE.ConeGeometry(1.15, 2.4, 7),
+                        new THREE.MeshStandardMaterial({
+                            color: biome.id === 'jungle' ? 0x15803d : 0x22c55e,
+                            roughness: 0.8
+                        })
+                    );
+                    foliage.position.y = 2.6;
+                    prop.add(trunk, foliage);
+                }
+                prop.position.set(side * offset, -0.35, zPos);
+                scene.add(prop);
+                sceneryProps.push(prop);
             });
         }
 
@@ -1334,22 +1384,6 @@
             AdManager.maybeShowInterstitial('game_over');
         }
 
-        function triggerGameOver() {
-            gameState = 'gameover';
-            sfx.crash();
-            const finalScore = Math.floor(score);
-            if (finalScore > highScore) {
-                highScore = finalScore;
-                localStorage.setItem('tiny_surf_best', highScore);
-            }
-            document.getElementById('go-score').textContent = finalScore;
-            document.getElementById('go-dist').textContent = Math.floor(distance);
-            document.getElementById('go-best').textContent = highScore;
-            document.getElementById('start-highscore').textContent = highScore;
-            document.getElementById('gameover-screen').classList.remove('hidden');
-            document.getElementById('gameover-screen').classList.add('flex');
-        }
-
         function togglePause() {
             if (gameState === 'playing') {
                 gameState = 'paused';
@@ -1547,6 +1581,24 @@
                         triggerLevelComplete();
                         return;
                     }
+
+                    // Player steering (A/D or ArrowLeft/ArrowRight)
+                    const steerDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+                    const steerSpeed = (biome.grip || 7) * 1.4;
+                    playerX += steerDir * steerSpeed * dt;
+                    const maxTrackX = TRACK_WIDTH / 2 - 0.8;
+                    playerX = Math.max(-maxTrackX, Math.min(maxTrackX, playerX));
+                    playerGroup.rotation.z = THREE.MathUtils.lerp(playerGroup.rotation.z, -steerDir * 0.22, 0.18);
+
+                    // Hang-glider boost & jump gravity
+                    if (glideTimer > 0) {
+                        glideTimer = Math.max(0, glideTimer - dt);
+                        gliderGroup.visible = true;
+                        playerY = THREE.MathUtils.lerp(playerY, 2.6, 0.12);
+                        playerVelY = 0;
+                        if (glideTimer <= 0) {
+                            gliderGroup.visible = false;
+                        }
                     } else if (playerY > 0 || playerVelY !== 0) {
                         playerVelY -= 32 * dt;
                         playerY += playerVelY * dt;
