@@ -687,6 +687,7 @@
             }
 
             const tex = new THREE.CanvasTexture(canvas);
+            tex.encoding = THREE.sRGBEncoding;
             tex.wrapS = THREE.RepeatWrapping;
             tex.wrapT = THREE.RepeatWrapping;
             tex.repeat.set(1, 14);
@@ -719,6 +720,7 @@
                 }
             }
             const tex = new THREE.CanvasTexture(canvas);
+            tex.encoding = THREE.sRGBEncoding;
             tex.wrapS = THREE.RepeatWrapping;
             tex.wrapT = THREE.RepeatWrapping;
             return tex;
@@ -779,6 +781,9 @@
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.15;
 
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(BIOMES[0].skyColor);
@@ -888,56 +893,58 @@
             playerGroup.add(w);
         });
 
-        // Tiny Rider Character
+        // Realism layer helpers
+        const M = (color, roughness = 0.75) => new THREE.MeshStandardMaterial({ color: new THREE.Color(color).convertSRGBToLinear(), roughness });
+        const addMesh = (parent, geo, mat, x = 0, y = 0, z = 0) => {
+            const m = new THREE.Mesh(geo, mat);
+            m.position.set(x, y, z);
+            m.castShadow = true;
+            parent.add(m);
+            return m;
+        };
+        const ball = r => new THREE.SphereGeometry(r, 20, 16);
+        const tube = (a, b, h) => new THREE.CylinderGeometry(a, b, h, 14);
+
+        // Tiny Jointed Rider Character
         const rider = new THREE.Group();
         rider.position.y = 0.3;
         playerGroup.add(rider);
 
-        const skinMat = new THREE.MeshStandardMaterial({ color: 0x8d5524, roughness: 0.6 });
-        const shirtMat = new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.7 });
-        const hairMat = new THREE.MeshStandardMaterial({ color: 0x3e2723, roughness: 0.8 });
+        const skinMat = M(0xb9774a, 0.6);
+        const hoodieMat = M(0x1f8a86);
+        const shortsMat = M(0xc9a15a);
+        const hairMat = M(0x2a1a12, 0.9);
+        const darkMat = M(0x1d2430, 0.4);
 
-        // Legs
-        const legGeo = new THREE.BoxGeometry(0.18, 0.42, 0.18);
-        const legL = new THREE.Mesh(legGeo, skinMat);
-        legL.position.set(-0.16, 0.22, 0.08);
-        legL.castShadow = true;
-        rider.add(legL);
-        const legR = new THREE.Mesh(legGeo, skinMat);
-        legR.position.set(0.16, 0.22, -0.08);
-        legR.castShadow = true;
-        rider.add(legR);
+        const riderBody = new THREE.Group();
+        riderBody.position.y = 0.5;
+        rider.add(riderBody);
+        addMesh(riderBody, tube(0.19, 0.23, 0.45), hoodieMat, 0, 0.22);
+        addMesh(riderBody, ball(0.19), hoodieMat, 0, 0.44);
+        addMesh(riderBody, ball(0.17), M(0xd9582f), 0, 0.28, 0.22).scale.set(1, 1.25, 0.8);
 
-        // Torso
-        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.52, 0.32), shirtMat);
-        torso.position.y = 0.66;
-        torso.castShadow = true;
-        rider.add(torso);
+        const riderHead = new THREE.Group();
+        riderHead.position.y = 0.78;
+        riderBody.add(riderHead);
+        addMesh(riderHead, ball(0.25), skinMat);
+        addMesh(riderHead, ball(0.265), hairMat, 0, 0.06, 0.04).scale.set(1, 0.9, 1);
+        [-0.09, 0.09].forEach(x => addMesh(riderHead, new THREE.TorusGeometry(0.065, 0.018, 8, 16), darkMat, x, 0.1, -0.245));
 
-        // Outstretched balancing arms
-        const armGeo = new THREE.BoxGeometry(0.55, 0.14, 0.14);
-        const armL = new THREE.Mesh(armGeo, skinMat);
-        armL.position.set(-0.46, 0.78, 0);
-        armL.rotation.z = 0.22;
-        armL.castShadow = true;
-        rider.add(armL);
-        const armR = new THREE.Mesh(armGeo, skinMat);
-        armR.position.set(0.46, 0.78, 0);
-        armR.rotation.z = -0.22;
-        armR.castShadow = true;
-        rider.add(armR);
-
-        // Head
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 16), skinMat);
-        head.position.y = 1.18;
-        head.castShadow = true;
-        rider.add(head);
-
-        // Leaf/curly crown hair
-        const hair = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26, 0), hairMat);
-        hair.position.set(0, 1.38, 0.04);
-        hair.scale.set(1.2, 0.7, 1.1);
-        rider.add(hair);
+        function createLimb(parent, x, y, len, upper, lower) {
+            const a = new THREE.Group();
+            a.position.set(x, y, 0);
+            parent.add(a);
+            addMesh(a, tube(0.085, 0.07, len), upper, 0, -len / 2);
+            const b = new THREE.Group();
+            b.position.y = -len;
+            a.add(b);
+            addMesh(b, ball(0.072), upper);
+            addMesh(b, tube(0.065, 0.05, len), lower, 0, -len / 2);
+            addMesh(b, ball(0.075), lower === skinMat ? skinMat : darkMat, 0, -len);
+            return [a, b];
+        }
+        const riderArms = [-1, 1].map(s => createLimb(riderBody, s * 0.22, 0.42, 0.27, hoodieMat, skinMat));
+        const riderLegs = [-1, 1].map(s => createLimb(rider, s * 0.14, 0.5, 0.25, shortsMat, skinMat));
 
         // Triangular Hang-Glider Wing (visible during glide mode)
         const gliderGroup = new THREE.Group();
@@ -958,6 +965,79 @@
             side: THREE.DoubleSide,
             roughness: 0.5
         });
+        const wingMesh = new THREE.Mesh(wingGeo, wingMat);
+        wingMesh.castShadow = true;
+        gliderGroup.add(wingMesh);
+        playerGroup.add(gliderGroup);
+
+        // Realism layer: Animated river water, swaying instanced grass, organic foliage, brick arch
+        const waterUniforms = {
+            t: { value: 0 },
+            scroll: { value: 0 },
+            deep: { value: new THREE.Color(0x12342c) },
+            sky: { value: new THREE.Color(0xa9c4bd) }
+        };
+        const riverWater = new THREE.Mesh(
+            new THREE.PlaneGeometry(TRACK_WIDTH, TRACK_LENGTH, 60, 500),
+            new THREE.ShaderMaterial({
+                uniforms: waterUniforms,
+                vertexShader: `uniform float t,scroll; varying vec3 w; varying vec3 n;
+                    float h(vec2 p){return .05*sin(p.x*2.1+p.y*1.3+t*2.)+.035*sin(p.y*3.7-t*3.)+.02*sin(p.x*5.3+p.y*4.1+t*4.);}
+                    void main(){ vec4 q=modelMatrix*vec4(position,1.); vec2 p=vec2(q.x,q.z-scroll);
+                        q.y+=h(p); n=normalize(vec3(h(p)-h(p+vec2(.1,0.)),.1,h(p)-h(p+vec2(0.,.1))));
+                        w=q.xyz; gl_Position=projectionMatrix*viewMatrix*q; }`,
+                fragmentShader: `uniform vec3 deep,sky; varying vec3 w; varying vec3 n;
+                    void main(){ vec3 v=normalize(cameraPosition-w); float f=pow(1.-max(dot(v,n),0.),3.);
+                        vec3 c=mix(deep,sky,clamp(.12+f,0.,1.));
+                        c+=pow(max(dot(reflect(-normalize(vec3(.3,.7,-.6)),n),v),0.),90.)*.8;
+                        float d=length(cameraPosition-w); c=mix(c,sky,1.-exp(-d*d*.00016));
+                        gl_FragColor=vec4(c,1.); }`
+            })
+        );
+        riverWater.rotation.x = -Math.PI / 2;
+        riverWater.position.set(0, 0.04, groundMesh.position.z);
+        scene.add(riverWater);
+
+        const grassBladeGeo = new THREE.ConeGeometry(0.09, 1.4, 4, 4);
+        grassBladeGeo.translate(0, 0.7, 0);
+        const grassMat = M(0x5f9a35);
+        grassMat.onBeforeCompile = s => {
+            s.uniforms.t = waterUniforms.t;
+            s.vertexShader = 'uniform float t;\n' + s.vertexShader.replace(
+                '#include <begin_vertex>',
+                '#include <begin_vertex>\ntransformed.x += sin(t*2.+instanceMatrix[3].z+instanceMatrix[3].x)*.18*position.y*position.y;'
+            );
+        };
+        const grassTiles = [0, 1].map(i => {
+            const g = new THREE.InstancedMesh(grassBladeGeo, grassMat, 2600);
+            const o = new THREE.Object3D();
+            for (let j = 0; j < 2600; j++) {
+                const side = j % 2 ? 1 : -1;
+                o.position.set(side * (TRACK_WIDTH / 2 + 0.3 + Math.random() * 5), 0.15, -Math.random() * 90);
+                o.rotation.set((Math.random() - 0.5) * 0.5, Math.random() * 6, (Math.random() - 0.5) * 0.5);
+                o.scale.setScalar(0.5 + Math.random());
+                o.updateMatrix();
+                g.setMatrixAt(j, o.matrix);
+            }
+            g.position.z = 15 - i * 90;
+            g.frustumCulled = false;
+            scene.add(g);
+            return g;
+        });
+
+        const foliageTrunkMat = M(0x5a4030, 0.95);
+        const foliageGreens = [0x2f6b2a, 0x4b8a32, 0x6ca03b].map(c => M(c, 0.85));
+        const sunflowerMat = M(0xf2b90c);
+        const foliageLeafGeo = new THREE.IcosahedronGeometry(1, 1);
+
+        const brickArchMat = M(0xffffff, 0.95);
+        brickArchMat.map = brickTexture;
+        const brickArch = new THREE.Mesh(new THREE.TorusGeometry(TRACK_WIDTH / 2 + 1, 1.1, 12, 40, Math.PI), brickArchMat);
+        brickArch.scale.z = 4;
+        brickArch.position.z = -150;
+        brickArch.castShadow = true;
+        brickArch.receiveShadow = true;
+        scene.add(brickArch);
         let gameState = 'menu'; // 'menu' | 'playing' | 'paused' | 'gameover' | 'complete'
         let currentBiomeIdx = 0;
         let currentCameraIdx = 0;
@@ -1100,23 +1180,26 @@
                     lamp.position.y = 3.7;
                     prop.add(pole, lamp);
                 } else {
-                    // Miniature stylized tree
-                    const trunk = new THREE.Mesh(
-                        new THREE.CylinderGeometry(0.18, 0.28, 1.8, 6),
-                        new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 })
-                    );
-                    trunk.position.y = 0.9;
-                    const foliage = new THREE.Mesh(
-                        new THREE.ConeGeometry(1.15, 2.4, 7),
-                        new THREE.MeshStandardMaterial({
-                            color: biome.id === 'jungle' ? 0x15803d : 0x22c55e,
-                            roughness: 0.8
-                        })
-                    );
-                    foliage.position.y = 2.6;
-                    prop.add(trunk, foliage);
+                    if (Math.random() < 0.25) {
+                        addMesh(prop, tube(0.08, 0.12, 3.4), foliageGreens[1], 0, 1.7);
+                        addMesh(prop, ball(0.75), sunflowerMat, 0, 3.5).scale.z = 0.25;
+                        addMesh(prop, ball(0.36), foliageTrunkMat, 0, 3.5, 0.18).scale.z = 0.4;
+                    } else {
+                        const h = 3 + Math.random() * 4;
+                        addMesh(prop, tube(0.2, 0.5, h), foliageTrunkMat, 0, h / 2);
+                        for (let k = 0; k < 7; k++) {
+                            addMesh(
+                                prop,
+                                foliageLeafGeo,
+                                foliageGreens[k % 3],
+                                (Math.random() - 0.5) * 2.6,
+                                h + Math.random() * 1.6,
+                                (Math.random() - 0.5) * 2.6
+                            ).scale.setScalar(0.6 + Math.random() * 0.8);
+                        }
+                    }
                 }
-                prop.position.set(side * offset, -0.35, zPos);
+                prop.position.set(side * (biome.id === 'asphalt' || biome.id === 'neon' ? offset : TRACK_WIDTH / 2 + 2 + Math.random() * 5), -0.35, zPos);
                 scene.add(prop);
                 sceneryProps.push(prop);
             });
@@ -1533,6 +1616,42 @@
 
             if (gameState !== 'paused') {
                 const effectiveSpeed = (gameState === 'playing' ? baseSpeed : 14) * biome.speedMult;
+                const t = performance.now() / 1000;
+                const wet = biome.id !== 'asphalt' && biome.id !== 'neon';
+                const river = wet && biome.id !== 'boardwalk';
+
+                // Realism layer updates: water shader, grass tiles, brick tunnel, rider pose
+                waterUniforms.t.value = t;
+                waterUniforms.scroll.value += effectiveSpeed * dt;
+                waterUniforms.sky.value.copy(scene.fog.color);
+                riverWater.visible = river;
+                groundMesh.visible = !river;
+                grassTiles.forEach(g => {
+                    g.visible = wet;
+                    g.position.z += effectiveSpeed * dt;
+                    if (g.position.z > 105) g.position.z -= 180;
+                });
+                brickArch.position.z += effectiveSpeed * dt;
+                if (brickArch.position.z > 20) brickArch.position.z = -380;
+
+                const air = glideTimer > 0;
+                const sway = Math.sin(t * 5) * 0.08;
+                const crouch = playerY > 0.1 ? 0.5 : 0.3 + sway;
+                riderBody.rotation.set(-0.18 - crouch * 0.25, -0.35, sway * 0.5);
+                riderBody.position.y = 0.5 - crouch * 0.1;
+                riderHead.rotation.y = 0.3 - sway;
+                riderArms.forEach(([a, e], i) => {
+                    const s = i ? 1 : -1;
+                    a.rotation.z = s * (air ? 2.8 : 1.25 + sway * s * 2);
+                    e.rotation.z = s * (air ? 0.2 : 0.35);
+                });
+                riderLegs.forEach(([a, k]) => {
+                    a.rotation.x = air ? 0.2 : crouch;
+                    k.rotation.x = air ? -0.3 : -crouch * 2;
+                });
+                if (river && gameState === 'playing' && playerY < 0.25) {
+                    emitParticle(playerX + (Math.random() - 0.5) * 0.9, 0.1, 0.9);
+                }
 
                 // Scroll ground texture seamlessly
                 groundMat.map.offset.y += effectiveSpeed * dt * 0.08;
