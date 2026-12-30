@@ -1153,25 +1153,6 @@
         /* =====================================================================
          * 7. GAME LOOP STATE & CONTROLS
          * ===================================================================== */
-        let gameState = 'menu'; // 'menu' | 'playing' | 'paused' | 'gameover'
-        let currentBiomeIdx = 0;
-        let currentCameraIdx = 0;
-        let score = 0;
-        let distance = 0;
-        let highScore = Number(localStorage.getItem('tiny_surf_best') || 0);
-        let baseSpeed = 24;
-        let playerX = 0;
-        let playerY = 0;
-        let playerVelY = 0;
-        let glideTimer = 0;
-        let spawnTimer = 0;
-        let sceneryTimer = 0;
-        let rampTimer = 0;
-        let coinTimer = 0;
-        let particleTimer = 0;
-
-        const keys = { left: false, right: false };
-
         function showToast(msg) {
             const toast = document.getElementById('status-toast');
             toast.textContent = msg;
